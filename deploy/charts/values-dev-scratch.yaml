@@ -11,7 +11,7 @@ ratel:
   enabled: false
 backups:
   # full.enabled must be true for backups.volume to mount on the alpha pod (chart gates the volumeMount on $backupsEnabled).
-  # Schedule set to Feb 30 (never fires) so no actual backup jobs run.
+  # Schedule set to Feb 31 (never fires) so no actual backup jobs run.
   full:
     enabled: true
     schedule: "0 0 31 2 *"

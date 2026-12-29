@@ -806,8 +806,9 @@ func (h *UI) Schema(c echo.Context) error {
 	}
 	sum := sha256.Sum256([]byte(sdl))
 	// The SDL above is what DGraph is RUNNING; version is what this build
-	// SHIPS. Orbital never applies the schema, so showing the two side by side
-	// without saying whether they agree is how a v8 graph gets captioned "v9".
+	// SHIPS. They can differ (migration disabled, refused, or not yet run), so
+	// showing the two side by side without saying whether they agree is how a v8
+	// graph gets captioned "v9".
 	var drift []string
 	var orphans []page.OrphanRow
 	if shipped, err := os.ReadFile(h.schemaPath); err == nil {

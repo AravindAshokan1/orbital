@@ -1039,8 +1039,8 @@ func fillParentPlaceholders(row *page.CreateUnitRepeating, entity map[string]any
 // fetched — the root, its subgraph members, and a wrapper's grandchildren.
 //
 // It also OVERRIDES each target's derived orbId with the real one where the
-// fetch found it. BuildEditTargets derives subgraph-member orbIds from a naming
-// convention (`<ns>:<parent>-<suffix>`) because a child may not exist yet; when
+// fetch found it. BuildEditTargets derives subgraph-member orbIds from each
+// type's `orbIdPattern:` because a child may not exist yet; when
 // it does exist, the stored id is authoritative and a derived one that differs
 // would upsert a phantom entity instead of editing the real one.
 func stampFetchedVersions(targets []configitems.EditTarget, entity map[string]any, rootOrbID string) []configitems.EditTarget {

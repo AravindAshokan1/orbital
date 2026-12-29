@@ -155,13 +155,13 @@ func TestConstructOrbID_FailsRatherThanHalfInterpolate(t *testing.T) {
 	})
 }
 
-// The shipped patterns must reproduce what is ACTUALLY STORED, including the
-// legacy shapes — otherwise the audit that compares stored against constructed
-// reports the whole graph as wrong and nobody reads it again.
+// ConstructOrbID must reproduce real stored ids for these pattern/token pairs,
+// including the legacy shapes and the two-hop paths.
 //
-// Samples were read from the blue dev graph on 2026-10-06, one real row per
-// type. This is the test that would have caught `{type}` defaulting to
-// `networkdevice`, and the one that pins the two-hop paths.
+// The patterns and tokens are literals: this does not read schema.graphql, so it
+// cannot catch an annotation drifting from stored data. Samples were read from
+// the blue dev graph on 2026-10-06; DataCenter and Rack were later updated to
+// their prefixed shapes.
 func TestShippedPatterns_ReproduceStoredOrbIDs(t *testing.T) {
 	for _, tc := range []struct {
 		typeName, kind, pattern, namespace, want string

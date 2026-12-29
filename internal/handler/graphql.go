@@ -1189,7 +1189,7 @@ func (h *GraphQL) auditMutation(opName string, operations, resourceTypes, resour
 }
 
 // stripDGraphIDs returns a deep copy of v with every "id" key removed. DGraph
-// UIDs are internal and reassigned on restore/reimport, so they must never be
+// UIDs are instance-local and in no contract, so they must never be
 // persisted to the audit event or exposed via the API — clients key on orbId.
 // Copy-based so the caller's before-state map is left intact (auditMutation runs in
 // a goroutine); recurses into nested maps and arrays.

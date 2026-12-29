@@ -14,8 +14,8 @@
 //     dgraph.type is a string per fragment.
 //
 // Both normalize into a canonical Node keyed by orbId so they compare equal
-// regardless of wire shape or DGraph UID assignment (UIDs are reassigned on
-// restore, so edges are compared by target orbId, never UID).
+// regardless of wire shape or DGraph UID assignment (UIDs are instance-local and
+// in no contract, so edges are compared by target orbId, never UID).
 package graphdiff
 
 import (

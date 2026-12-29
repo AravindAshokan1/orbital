@@ -68,11 +68,11 @@ type MetaFor func(typeName string) TypeInfo
 // one for the root, one for each member its page writes.
 //
 // Structure from the VIEW, identity from the SCHEMA. A subgraph member may not
-// exist yet, so its orbId is DERIVED — `<namespace>:<parentName>-<suffix>` —
-// which is what lets the editor address a child the first time someone
-// configures it. The caller overrides that with the stored id wherever the fetch
-// found one, because a derived id that differs would upsert a phantom entity
-// instead of editing the real one.
+// exist yet, so its orbId is DERIVED from its type's `orbIdPattern:` (see
+// derivedChildOrbID), which is what lets the editor address a child the first
+// time someone configures it. The caller overrides that with the stored id
+// wherever the fetch found one, because a derived id that differs would upsert a
+// phantom entity instead of editing the real one.
 //
 // Every target is a subgraph member the page declares `editable: true`. A
 // two-hop member (cluster → backup → etcd) carries its intermediate as a

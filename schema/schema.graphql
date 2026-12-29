@@ -52,8 +52,8 @@ optimistic concurrency.
 """
 interface ConfigItem {
   """
-  DGraph's internal node ID. It is not stable across export and restore; refer to
-  items by `orbId`.
+  DGraph's internal node ID. It is local to one DGraph instance and not part of any
+  contract; refer to items by `orbId`.
   """
   id: ID!
 
