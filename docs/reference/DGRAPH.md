@@ -111,7 +111,8 @@ cb-controller's SSA list-map identity. Nothing here relaxes that.
 
 - `Namespace` is a tenancy boundary with no config fields, and never implements `ConfigItem`. Scoping is by the `ConfigItem.namespace` string; the node itself is only carried along by export (`export.go:1223`).
 - `DataCenter implements ConfigItem` — root node for a data center's subgraph.
-- **1:1 between Namespace and DataCenter is ASSUMED, not enforced.** Neither DGraph nor orbital refuses a second DataCenter in a namespace; export (`export.go:1129` → `:1211`) and orb (`ui_handlers.go:176`) both rely on there being exactly one. Never add one, and never add config fields to `Namespace`.
+- **1:1 between Namespace and DataCenter is relied on but only partly enforced.** Export (`export.go:1129` → `:1211`) and orb (`ui_handlers.go:176`) both assume exactly one. The UI's create flow and bulk import refuse a second; DGraph and `/graphql` do not. Never add one, and never add config fields to `Namespace`.
+- **A namespace's name is an RFC 1123 label**: lowercase letters, digits and `-`, starting and ending with a letter or digit, at most 63 characters (`colo`, `alaska-dot-cruiser`, `2f-uae`) — the Kubernetes namespace rule. It prefixes every orbId in the namespace. Bulk import refuses a new name that breaks it; a few older namespaces predate it (`aep_scan`) and keep working.
 - Every `ConfigItem` carries `namespace: String!` (`@search(by: [exact])`): the namespace NAME, not an edge to the `Namespace` node. All namespace scoping filters on it (`eq(ConfigItem.namespace, …)`, `export.go:1224`).
 
 ## orbId convention
@@ -285,7 +286,7 @@ HTTP 200, no errors array
 
 Half the write lands, nothing reports a problem, and the later fields ran anyway.
 
-**For a genuinely atomic multi-entity write, use a DQL upsert block.** The whole upsert — the query plus every mutation block in it — commits or rolls back as one transaction. `bulkDeleteGuarded` in `delete.go` is the reference implementation.
+**For a genuinely atomic multi-entity write, use a DQL upsert block.** The whole upsert — the query plus every mutation block in it — commits or rolls back as one transaction. `bulkDeleteGuarded` in `delete.go` is the reference implementation. `writeBatch` in `batchwrite.go` does it for creates and updates (bulk import, change-request merge), writing both ends of every `@hasInverse` link itself, since DQL does not.
 
 ⚠️ **Atomicity and conditionality are separate things here, and conflating them is the trap.**
 

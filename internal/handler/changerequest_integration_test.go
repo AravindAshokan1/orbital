@@ -39,7 +39,10 @@ type crFixture struct {
 func newCRFixture(t *testing.T) *crFixture {
 	t.Helper()
 	db := testutil.NewTestDB(t)
-	gql := NewGraphQL(testutil.DGraphURL(), db, slog.Default(), false)
+	// Production's wiring: with a field source, a merge without deletes goes
+	// through writeBatch, which is the path these tests must exercise.
+	gql := NewGraphQL(testutil.DGraphURL(), db, slog.Default(), false,
+		WithFieldSource(NewSharedFieldSource(testutil.DGraphURL(), ViewsSource{Path: testutil.ViewsPath()}, slog.Default())))
 	crh := NewChangeRequest(db, gql, testutil.DGraphURL(), liveViews(t, testutil.DGraphURL()), slog.Default())
 	seedCREngineFixture(t)
 	return &crFixture{db: db, crh: crh, auditH: &AuditHandler{db: db, logger: slog.Default()}}
@@ -288,19 +291,17 @@ func TestCR_StaleWithValidApprovals_IsMVCCConflict(t *testing.T) {
 	}
 }
 
-// ── 3. Partial merge is self-correcting and approvals survive ───────────────
+// ── 3. A failed merge applies nothing, and approvals survive ────────────────
 
-func TestCR_PartialMerge_ApprovalsSurviveAndRemainderReMerges(t *testing.T) {
+func TestCR_FailedMerge_AppliesNothingKeepsApprovalsAndReMerges(t *testing.T) {
 	ctx := context.Background()
 	f := newCRFixture(t)
 	f.requireApproval(t, 1)
 
 	// Item 2 points at a rack. Deleting the rack before the merge makes item 2
-	// fail at DGraph (an edge to a missing orbId is read as a nested create),
-	// while item 1 applies cleanly. The rack is not in scope — it is neither
-	// declared nor owned — so its deletion does NOT make the request stale.
-	// That is the shape this test needs: a genuine mid-merge failure with an
-	// intact base.
+	// fail while item 1 alone would apply cleanly. The rack is not in scope —
+	// neither declared nor owned — so its deletion does NOT make the request
+	// stale: a genuine merge-time failure with an intact base.
 	cr := f.open(t,
 		approval.ChangeItem{OrbID: crServerA, Op: approval.OpUpdate,
 			Set: map[string]any{"hostname": "first-item-applied"}},
@@ -316,24 +317,21 @@ func TestCR_PartialMerge_ApprovalsSurviveAndRemainderReMerges(t *testing.T) {
 	if err == nil {
 		t.Fatal("merge reported success despite a failing item")
 	}
-	if !strings.Contains(err.Error(), "applied 1 of 2") {
-		t.Errorf("merge error = %v, want it to name what applied", err)
+	if !strings.Contains(err.Error(), crRack) {
+		t.Errorf("merge error = %v, want it to name the missing %s", err, crRack)
 	}
 
-	// Item 1 landed and stays landed. Nothing is rolled back — there is no
-	// transaction to roll back, which is why partial merge is a first-class
-	// outcome rather than an error state.
-	if got := readHostname(t, crServerA); got != "first-item-applied" {
-		t.Errorf("item 1 did not land: hostname = %q", got)
+	// One transaction: item 1 did NOT land.
+	if got := readHostname(t, crServerA); got == "first-item-applied" {
+		t.Error("item 1 landed although the merge failed — the merge is not atomic")
 	}
 
 	after, err := f.crh.Get(ctx, cr.ID)
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
-	// No merge_failed status. The request is still open.
 	if after.Status != approvalrequest.StatusOpen {
-		t.Errorf("status = %q, want open — a partial merge is not a new state", after.Status)
+		t.Errorf("status = %q, want open", after.Status)
 	}
 	if len(after.Edges.MergeAttempts) != 1 {
 		t.Fatalf("merge attempts = %d, want 1", len(after.Edges.MergeAttempts))
@@ -342,28 +340,26 @@ func TestCR_PartialMerge_ApprovalsSurviveAndRemainderReMerges(t *testing.T) {
 	if err := json.Unmarshal(after.Edges.MergeAttempts[0].Results, &results); err != nil {
 		t.Fatalf("decode results: %v", err)
 	}
-	if len(results) != 2 || !results[0].Applied || results[1].Applied {
-		t.Fatalf("per-item results = %+v, want [applied, not applied]", results)
-	}
-	if results[1].Error == "" {
-		t.Error("the failing item recorded no error")
+	if len(results) != 2 || results[0].Applied || results[1].Applied || results[1].Error == "" {
+		t.Fatalf("per-item results = %+v, want neither applied, with the error recorded", results)
 	}
 
-	// The base was rebased onto what we ourselves applied, so the approval
-	// still counts and the request is still mergeable — a transient failure
-	// costs a retry, not a re-review.
+	// Nothing moved, so the approval still counts — a failed merge costs a
+	// retry, not a re-review.
 	st := f.state(t, cr.ID)
 	if st.Stale {
-		t.Error("request is stale after a merge whose only drift we caused")
+		t.Error("request is stale after a merge that wrote nothing")
 	}
 	if st.Valid != 1 || st.Status != approval.StatusApproved {
 		t.Fatalf("approvals did not survive: valid=%d status=%q", st.Valid, st.Status)
 	}
 
-	// Retrying is safe: item 1 re-applies as a no-op, and item 2 now succeeds.
 	addRack(t)
 	if _, err := f.crh.Merge(ctx, cr.ID, author, user.RoleDev, false, ""); err != nil {
 		t.Fatalf("re-merge after fixing the cause: %v", err)
+	}
+	if got := readHostname(t, crServerA); got != "first-item-applied" {
+		t.Errorf("after re-merge, hostname = %q", got)
 	}
 	final, err := f.crh.Get(ctx, cr.ID)
 	if err != nil {

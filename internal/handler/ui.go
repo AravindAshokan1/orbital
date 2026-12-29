@@ -8,10 +8,13 @@ import (
 	"fmt"
 	"html/template"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"path"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,6 +40,7 @@ type UI struct {
 	fields            *SharedFields
 	dgraphURL         string
 	listMaxRows       int
+	maxUploadBytes    int64
 	editorMaxMembers  int
 	webFS             fs.FS
 	hotReload         bool
@@ -173,6 +177,50 @@ func (h *UI) SetDGraphAdminURL(url string) {
 // SetListMaxRows sets the generic list page's row cap (ORBITAL_LIST_MAX_ROWS).
 func (h *UI) SetListMaxRows(n int) {
 	h.listMaxRows = n
+}
+
+// SetMaxRequestBody records the server's request size limit
+// (ORBITAL_MAX_REQUEST_BODY), so the bulk import page can state it and check a
+// file before uploading it.
+func (h *UI) SetMaxRequestBody(limit string) {
+	h.maxUploadBytes = parseByteSize(limit)
+}
+
+// parseByteSize reads a size like Echo's BodyLimit does: a number with an
+// optional K, M or G (binary multiples, an optional trailing B). 0 if unreadable.
+func parseByteSize(s string) int64 {
+	s = strings.ToUpper(strings.TrimSpace(s))
+	s = strings.TrimSuffix(strings.TrimSuffix(s, "IB"), "B")
+	mult := int64(1)
+	switch {
+	case strings.HasSuffix(s, "K"):
+		mult = 1 << 10
+	case strings.HasSuffix(s, "M"):
+		mult = 1 << 20
+	case strings.HasSuffix(s, "G"):
+		mult = 1 << 30
+	}
+	if mult > 1 {
+		s = s[:len(s)-1]
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n * mult
+}
+
+// byteSizeLabel renders a size for people: "10 MB".
+func byteSizeLabel(n int64) string {
+	switch {
+	case n >= 1<<30 && n%(1<<30) == 0:
+		return fmt.Sprintf("%d GB", n>>30)
+	case n >= 1<<20:
+		return strconv.FormatFloat(float64(n)/(1<<20), 'f', -1, 64) + " MB"
+	case n >= 1<<10:
+		return strconv.FormatFloat(float64(n)/(1<<10), 'f', -1, 64) + " KB"
+	}
+	return fmt.Sprintf("%d bytes", n)
 }
 
 // SetEditorMaxMembers sets how many members of one editable list the config
@@ -428,6 +476,7 @@ func (h *UI) buildMenuSections(path, userRole string, pendingDivergences int) []
 		{Label: "Audit Log", Href: bp + "/audit-log", Active: path == bp+"/audit-log"},
 		{Label: "Backup Graph", Href: bp + "/backups", Active: path == bp+"/backups"},
 		{Label: "Restore Graph", Href: bp + "/restore", Active: path == bp+"/restore"},
+		{Label: "Bulk Import", Href: bp + "/bulk-import", Active: path == bp+"/bulk-import"},
 	}
 	if userRole == "admin" {
 		opsItems = append(opsItems, layout.MenuItem{
@@ -732,6 +781,35 @@ func (h *UI) Export(c echo.Context) error {
 		}
 	}
 	return h.render(c, "export", p)
+}
+
+// BulkImport renders the bulk import page. The page posts to
+// POST /api/v1/bulk-import, which answers it with an HTML fragment.
+func (h *UI) BulkImport(c echo.Context) error {
+	p := page.BulkImport{Base: h.base(c), PageTitle: "Bulk Import", MaxRecords: bulkImportMaxRecords, MaxBytes: h.maxUploadBytes}
+	if h.maxUploadBytes > 0 {
+		p.MaxSize = byteSizeLabel(h.maxUploadBytes)
+	}
+	if h.dgraphURL != "" {
+		// Every namespace, including an empty one; a data center's namespace
+		// counts even where its Namespace node is missing.
+		data, err := postGraphQL(c.Request().Context(), h.dgraphURL,
+			`{ ns: queryNamespace { name } dc: queryDataCenter { namespace } }`, nil)
+		if err == nil {
+			names := map[string]bool{}
+			for key, field := range map[string]string{"ns": "name", "dc": "namespace"} {
+				rows, _ := data[key].([]any)
+				for _, r := range rows {
+					m, _ := r.(map[string]any)
+					if ns, _ := m[field].(string); ns != "" {
+						names[ns] = true
+					}
+				}
+			}
+			p.Namespaces = slices.Sorted(maps.Keys(names))
+		}
+	}
+	return h.render(c, "bulk-import", p)
 }
 
 func (h *UI) EdgeDelivery(c echo.Context) error {

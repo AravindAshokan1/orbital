@@ -806,6 +806,108 @@ func writeAuditEvent(db *ent.Client, logger *slog.Logger, eventCategory, actor, 
 	}
 }
 
+// auditEventSpec is one event for writeAuditEvents.
+type auditEventSpec struct {
+	Category      string
+	Actor         string
+	OpName        string
+	Operations    []string
+	ResourceTypes []string
+	ResourceIDs   []string
+	Details       map[string]any
+	Origin        auditOrigin
+}
+
+// auditBulkChunk keeps each insert under PostgreSQL's 65,535 bind parameters.
+const auditBulkChunk = 500
+
+// writeAuditEvents writes many events in one transaction, so a 5,000-record
+// batch is a handful of inserts rather than 5,000 transactions. Rows match
+// writeAuditEvent's.
+func writeAuditEvents(db *ent.Client, logger *slog.Logger, specs []auditEventSpec) {
+	if len(specs) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	lost := func(stage string, err error) {
+		metrics.RecordAuditWriteFailure(stage)
+		logger.Error("audit events LOST", "stage", stage, "count", len(specs), "op", specs[0].OpName, "err", err)
+	}
+	tx, err := db.Tx(ctx)
+	if err != nil {
+		lost("begin_tx", err)
+		return
+	}
+	for start := 0; start < len(specs); start += auditBulkChunk {
+		chunk := specs[start:min(start+auditBulkChunk, len(specs))]
+		builders := make([]*ent.AuditEventCreate, len(chunk))
+		for i, s := range chunk {
+			raw, _ := json.Marshal(s.Details)
+			ec := tx.AuditEvent.Create().
+				SetActor(s.Actor).
+				SetEventCategory(s.Category).
+				SetDetails(json.RawMessage(raw))
+			if len(s.Operations) > 0 {
+				ec = ec.SetOperations(s.Operations)
+			}
+			o := s.Origin
+			if o.Source != "" {
+				ec = ec.SetEventSource(o.Source)
+			}
+			if o.IP != "" {
+				ec = ec.SetSourceIPAddress(o.IP)
+			}
+			if o.RequestID != "" {
+				ec = ec.SetRequestID(o.RequestID)
+			}
+			if o.ActingClient != "" {
+				ec = ec.SetActingClient(o.ActingClient)
+			}
+			if o.ActorIssuer != "" {
+				ec = ec.SetActorIssuer(o.ActorIssuer)
+			}
+			if o.AuthorizationType != "" {
+				ec = ec.SetAuthorizationType(o.AuthorizationType).SetAuthorizationID(o.AuthorizationID)
+			}
+			builders[i] = ec
+		}
+		evs, err := tx.AuditEvent.CreateBulk(builders...).Save(ctx)
+		if err != nil {
+			tx.Rollback() //nolint:errcheck
+			lost("event", err)
+			return
+		}
+		var res []*ent.AuditEventResourceCreate
+		var types []*ent.AuditEventResourceTypeCreate
+		for i, ev := range evs {
+			for _, rid := range chunk[i].ResourceIDs {
+				res = append(res, tx.AuditEventResource.Create().SetOrbID(rid).SetAuditEventID(ev.ID))
+			}
+			for _, rt := range chunk[i].ResourceTypes {
+				types = append(types, tx.AuditEventResourceType.Create().SetResourceType(rt).SetAuditEventID(ev.ID))
+			}
+		}
+		if len(res) > 0 {
+			if err := tx.AuditEventResource.CreateBulk(res...).Exec(ctx); err != nil {
+				tx.Rollback() //nolint:errcheck
+				lost("resources", err)
+				return
+			}
+		}
+		if len(types) > 0 {
+			if err := tx.AuditEventResourceType.CreateBulk(types...).Exec(ctx); err != nil {
+				tx.Rollback() //nolint:errcheck
+				lost("resource_types", err)
+				return
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		lost("commit", err)
+	}
+}
+
 func orbIDs(resources []*ent.AuditEventResource) []string {
 	ids := make([]string, len(resources))
 	for i, r := range resources {

@@ -345,6 +345,78 @@ mutation AddNetworkDevice($input: [AddNetworkDeviceInput!]!) {
 } ] }
 ```
 
+## Bulk import (REST)
+
+`POST /api/v1/bulk-import` — up to 5,000 records into one namespace, in orbital's own types: plan first, then write all of it or none of it. The UI does the same at **Operations → Bulk Import**. Rules and edge cases: [`reference/BULK-IMPORT.md`](reference/BULK-IMPORT.md).
+
+### Bulk import or `/graphql`?
+
+| | `/graphql` | Bulk import |
+|---|---|---|
+| Transactions | One per mutation field; a failure part-way leaves part written | One for the whole file |
+| Preview | None | `?dryRun=true`: each record planned as create, update, unchanged or refused |
+| orbIds | You build and send them | Matched by natural key; new ones built from `orbIdPattern` |
+| Concurrent edit | `upsert: true` overwrites, `version` not bumped | Version-guarded: `409`, nothing written |
+| Links | By orbId only | By orbId or natural key (`rack.name`), including records in the same file |
+| Approval policy | `403 APPROVAL_REQUIRED`; build a change request yourself | `?propose=true` opens one for the whole file |
+| Can also | Delete, read, write across namespaces | Create a namespace; take CSV or a file upload |
+
+Use `/graphql` for targeted edits when you know the orbIds; use bulk import to bring many records in from another system or a spreadsheet.
+
+### Seed a new data center
+
+The namespace is created with the records. Rows don't name their data center: a record that leaves it out is linked to the namespace's. A new namespace's name is lowercase letters, digits and hyphens.
+
+```bash
+# seed.json
+{ "namespace": "east", "records": [
+  { "type": "DataCenter", "name": "east-dc" },
+  { "type": "Rack", "name": "R1" },
+  { "type": "Server", "serviceTag": "ABC1234", "hostname": "r01-u17", "rackPosition": 17,
+    "rack": { "name": "R1" } }
+] }
+
+# plan — writes nothing (readonly)
+curl -s -X POST "$ORBITAL_URL/api/v1/bulk-import?dryRun=true" -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" -d @seed.json | jq '.plan | {createsNamespace, creates, refused, approvalPolicy}'
+# {"createsNamespace": true, "creates": 3, "refused": 0, "approvalPolicy": null}
+
+# confirm — one transaction (dev)
+curl -s -X POST "$ORBITAL_URL/api/v1/bulk-import" -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" -d @seed.json | jq '{written}'
+```
+
+The same as CSV — one record per row, a `type` column, links as dotted columns, an empty cell is a missing field:
+
+```bash
+# seed.csv
+type,name,serviceTag,hostname,rackPosition,rack.name
+DataCenter,east-dc,,,,
+Rack,R1,,,,
+Server,,ABC1234,r01-u17,17,R1
+
+curl -s -X POST "$ORBITAL_URL/api/v1/bulk-import?namespace=east&dryRun=true" -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: text/csv" --data-binary @seed.csv | jq '.plan | {createsNamespace, creates, refused}'
+```
+
+### Update what's there
+
+Send the records again with the fields that change. Each is matched by natural key and keeps its orbId; the plan shows each changed field's before and after. A missing field is left alone, `null` clears it, and nothing is ever deleted.
+
+```bash
+# update.json — re-run of an applied file plans everything unchanged
+{ "namespace": "east", "records": [
+  { "type": "Server", "serviceTag": "ABC1234", "hostname": "r01-u18", "rackPosition": 18 }
+] }
+
+curl -s -X POST "$ORBITAL_URL/api/v1/bulk-import?dryRun=true" -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" -d @update.json | jq '.plan.records[] | {action, orbId, changes}'
+```
+
+- Any refused record makes confirm write nothing (`422`, with the plan). A record changed since it was read: `409`, nothing written.
+- When `plan.approvalPolicy` is set, confirm without `propose=true` is refused `403 APPROVAL_REQUIRED`; with it, the response carries `changeRequest`.
+- A second data center in a namespace, or a link to a record that doesn't exist, is refused with the reason on that record.
+
 ## Audit log (REST)
 
 `GET /api/v1/audit-log` — read-only. Orbital writes an event for every change to intent; events are append-only. What that does and doesn't guarantee: [`audit-model.md`](audit-model.md).

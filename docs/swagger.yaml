@@ -392,6 +392,113 @@ definitions:
       trigger:
         type: string
     type: object
+  handler.bulkImportChange:
+    properties:
+      after: {}
+      before: {}
+      field:
+        example: hostname
+        type: string
+    type: object
+  handler.bulkImportEntry:
+    properties:
+      action:
+        description: Action is create, update, unchanged or refused.
+        enum:
+        - create
+        - update
+        - unchanged
+        - refused
+        example: create
+        type: string
+      changes:
+        items:
+          $ref: '#/definitions/handler.bulkImportChange'
+        type: array
+      index:
+        description: Index is the record's position in the request.
+        example: 0
+        type: integer
+      orbId:
+        description: OrbID is the built id for a create, the stored id for an update.
+        example: east:server-ABC1234
+        type: string
+      reason:
+        description: Reason says why a record is refused.
+        type: string
+      type:
+        example: Server
+        type: string
+    type: object
+  handler.bulkImportPlan:
+    properties:
+      approvalPolicy:
+        description: |-
+          ApprovalPolicy names the policy that covers the import, when one does.
+          Confirming then needs propose=true, or a role that may bypass it.
+        example: east
+        type: string
+      creates:
+        example: 2
+        type: integer
+      createsNamespace:
+        description: |-
+          CreatesNamespace is true when the namespace does not exist yet: confirming
+          creates it with the records.
+        example: false
+        type: boolean
+      namespace:
+        example: east
+        type: string
+      records:
+        items:
+          $ref: '#/definitions/handler.bulkImportEntry'
+        type: array
+      refused:
+        example: 0
+        type: integer
+      unchanged:
+        example: 0
+        type: integer
+      updates:
+        example: 1
+        type: integer
+    type: object
+  handler.bulkImportRequest:
+    properties:
+      namespace:
+        description: Namespace every record belongs to.
+        example: east
+        type: string
+      records:
+        description: |-
+          Records, each a `type` plus fields in orbital's schema. `orbId` is
+          optional: orbital builds it from the type's orbIdPattern. A link names its
+          target by `{"orbId": …}` or by `{"type": …}` plus the target's natural key.
+        items:
+          additionalProperties: {}
+          type: object
+        type: array
+    required:
+    - namespace
+    - records
+    type: object
+  handler.bulkImportResponse:
+    properties:
+      bypassedPolicy:
+        description: BypassedPolicy names the policy a privileged confirm bypassed.
+        type: string
+      changeRequest:
+        description: ChangeRequest is the change request opened with propose=true.
+        example: east-12
+        type: string
+      plan:
+        $ref: '#/definitions/handler.bulkImportPlan'
+      written:
+        description: Written is how many records were created or updated.
+        example: 3
+        type: integer
+    type: object
   handler.changeEffect:
     properties:
       before:
@@ -1762,6 +1869,72 @@ paths:
       summary: Test backup storage connection
       tags:
       - backup
+  /api/v1/bulk-import:
+    post:
+      consumes:
+      - application/json
+      description: 'Plans every record as create, update, unchanged or refused. With
+        `dryRun=true` nothing is written. Otherwise, when no record is refused, every
+        create and update is written in ONE transaction — or, with `propose=true`,
+        opened as one change request. Existing records are matched by natural key
+        and keep their stored orbId; a new record''s orbId is built from its type''s
+        orbIdPattern. Nothing is ever deleted; a missing field is unchanged and `null`
+        clears it. A namespace that does not exist yet is created with the records;
+        a new namespace''s name must be an RFC 1123 label (lowercase letters, digits
+        and hyphens). A created record that leaves out its DataCenter link is linked
+        to the namespace''s data center, and a second data center in a namespace is
+        refused. At most 5,000 records. A dry run needs readonly; confirming needs
+        dev. Besides JSON, the body may be `multipart/form-data` (fields `namespace`
+        and `file`, a JSON or CSV file — what orbital''s own UI sends) or `text/csv`
+        with `?namespace=`. In CSV, each row is a record, a `type` column (or `?type=`)
+        names its type, a dotted column such as `rack.name` is a link, and an empty
+        cell is a missing field. With `HX-Request: true` the response is an HTML fragment,
+        always 200.'
+      parameters:
+      - description: Plan only; write nothing
+        in: query
+        name: dryRun
+        type: boolean
+      - description: Open a change request instead of writing
+        in: query
+        name: propose
+        type: boolean
+      - description: Namespace and records
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/handler.bulkImportRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.bulkImportResponse'
+        "201":
+          description: 'propose=true: change request opened'
+          schema:
+            $ref: '#/definitions/handler.bulkImportResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+        "403":
+          description: 'APPROVAL_REQUIRED: a policy covers the import'
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+        "409":
+          description: A record changed after it was read; nothing written
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+        "422":
+          description: A record is refused; nothing written
+          schema:
+            $ref: '#/definitions/handler.bulkImportResponse'
+      summary: Bulk import records into one namespace
+      tags:
+      - bulk-import
   /api/v1/change-requests:
     get:
       description: |-

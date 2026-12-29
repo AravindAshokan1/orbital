@@ -71,8 +71,9 @@ func Map(fsys fs.FS) map[string]*template.Template {
 			// A list whose type has no page adds its rows here, with the
 			// create form's row inputs.
 			"templates/shared/components/create-row-fields.gohtml")...)),
-		"restore": template.Must(template.ParseFS(fsys, page("templates/orbital/pages/restore.gohtml")...)),
-		"users":   template.Must(template.ParseFS(fsys, page("templates/orbital/pages/users.gohtml")...)),
+		"restore":     template.Must(template.ParseFS(fsys, page("templates/orbital/pages/restore.gohtml")...)),
+		"bulk-import": template.Must(template.ParseFS(fsys, page("templates/orbital/pages/bulk-import.gohtml")...)),
+		"users":       template.Must(template.ParseFS(fsys, page("templates/orbital/pages/users.gohtml")...)),
 
 		"change-requests":       template.Must(template.ParseFS(fsys, page("templates/orbital/pages/change-requests.gohtml")...)),
 		"change-request-detail": template.Must(template.ParseFS(fsys, page("templates/orbital/pages/change-request-detail.gohtml")...)),

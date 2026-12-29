@@ -1,0 +1,98 @@
+{{define "page"}}
+  <main class="app-main-grid">
+    <div class="app-menu">
+      {{template "menu.gohtml" .}}
+    </div>
+    <div class="app-main p-5">
+      {{if not .IsAuthn}}
+        {{template "login-gate.gohtml" .}}
+      {{else}}
+
+      <p class="is-size-4 mb-2" data-testid="page-heading">Bulk Import</p>
+      <p class="has-text-grey page-description">Bring records into one namespace from a JSON or CSV file. Preview first; nothing is written until you import.</p>
+      {{if not .CanMutate}}<p class="mb-4 has-text-grey is-size-7">You can preview an import; importing needs the dev role.</p>{{end}}
+
+      <form id="form-bulk-import" style="max-width: 560px;"
+            hx-post="{{.BasePath}}/api/v1/bulk-import?dryRun=true"
+            hx-encoding="multipart/form-data"
+            hx-target="#bulk-import-result" hx-swap="innerHTML"
+            hx-disabled-elt="#bulk-import-preview-btn">
+        <div class="field">
+          <label class="label">
+            Namespace
+            <span class="has-text-danger">*</span>
+          </label>
+          <div class="control">
+            <div class="select">
+              <select name="namespace" required data-bulk-import-namespace data-testid="bulk-import-namespace">
+                <option value="" disabled selected>— select a namespace —</option>
+                {{range .Namespaces}}
+                  <option value="{{.}}">{{.}}</option>
+                {{end}}
+                <option value="" data-new-namespace>New namespace…</option>
+              </select>
+            </div>
+          </div>
+          <div class="control mt-2" data-bulk-import-new-namespace hidden>
+            <input class="input" type="text" placeholder="e.g. east" autocomplete="off" disabled
+                   data-testid="bulk-import-new-namespace">
+          </div>
+        </div>
+
+        <div class="field mt-4">
+          <label class="label">
+            File
+            <span class="has-text-danger">*</span>
+          </label>
+          <div class="file has-name is-fullwidth">
+            <label class="file-label">
+              <input class="file-input" type="file" name="file" required
+                     accept=".json,.csv,application/json,text/csv" data-bulk-import-file data-testid="bulk-import-file"
+                     {{if .MaxBytes}}data-max-bytes="{{.MaxBytes}}" data-max-size="{{.MaxSize}}"{{end}}>
+              <span class="file-cta">
+                <span class="file-icon"><i class="fa-solid fa-upload"></i></span>
+                <span class="file-label">Choose a file…</span>
+              </span>
+              <span class="file-name" data-bulk-import-file-name>No file chosen</span>
+            </label>
+          </div>
+          <p class="help">A CSV or JSON file, up to {{.MaxRecords}} records{{if .MaxSize}} and {{.MaxSize}}{{end}}.</p>
+          <details class="mt-2" data-testid="bulk-import-example">
+            <summary class="is-size-7 has-text-link" style="cursor: pointer;">Show example</summary>
+            <div class="columns mt-2 mb-1">
+              <div class="column">
+                <p class="is-size-7 has-text-weight-semibold mb-1">CSV</p>
+                <pre class="is-size-7 p-3">type,name,serviceTag,hostname,rackPosition,rack.name
+DataCenter,east-dc,,,,
+Rack,R1,,,,
+Server,,ABC1234,r01-u17,17,R1</pre>
+              </div>
+              <div class="column">
+                <p class="is-size-7 has-text-weight-semibold mb-1">JSON</p>
+                <pre class="is-size-7 p-3">[
+  { "type": "DataCenter", "name": "east-dc" },
+  { "type": "Rack", "name": "R1" },
+  { "type": "Server", "serviceTag": "ABC1234",
+    "hostname": "r01-u17", "rackPosition": 17,
+    "rack": { "name": "R1" } }
+]</pre>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <div class="field mt-5">
+          <div class="control">
+            <button id="bulk-import-preview-btn" class="button is-primary" type="submit" data-testid="bulk-import-preview">
+              Preview
+            </button>
+          </div>
+        </div>
+      </form>
+
+      <div id="bulk-import-result" class="mt-5" data-testid="bulk-import-result"></div>
+
+      {{end}}
+    </div>
+  </main>
+{{end}}

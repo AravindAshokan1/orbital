@@ -310,6 +310,7 @@ func New(cfg *config.Config, db *ent.Client, rawDB *sql.DB) (*Server, error) {
 	ui.SetOCIConfig(ociConfigured, cfg.OCIRegistry, cfg.OCIRepo)
 	ui.SetExportDir(cfg.ExportDir)
 	ui.SetSchemaPath(cfg.SchemaPath)
+	ui.SetMaxRequestBody(cfg.MaxRequestBody)
 	// Users whose role comes from a provider's groups render read-only. An app
 	// entry's mapping covers services, which are never users.
 	roleOwning := map[string]struct{}{}
@@ -372,6 +373,7 @@ func New(cfg *config.Config, db *ent.Client, rawDB *sql.DB) (*Server, error) {
 		root.GET("/approval-policies", ui.ApprovalPolicies)
 	}
 	root.GET("/restore", ui.Restore)
+	root.GET("/bulk-import", ui.BulkImport)
 	root.GET("/schema", ui.Schema)
 	root.GET("/export", ui.Export)
 
@@ -603,8 +605,9 @@ func New(cfg *config.Config, db *ent.Client, rawDB *sql.DB) (*Server, error) {
 		// routes is what makes them 404 rather than 403 — an adopter running
 		// their own change management should not have integrators discover
 		// endpoints their org does not use.
+		var crh *handler.ChangeRequest
 		if cfg.ChangeControlEnabled {
-			crh := handler.NewChangeRequest(db, gql, cfg.DGraphURL, fieldSource.ViewSet, logger)
+			crh = handler.NewChangeRequest(db, gql, cfg.DGraphURL, fieldSource.ViewSet, logger)
 			// A gated divergence Accept opens a change request instead of mutating.
 			dh.SetChangeRequests(crh)
 			apiReadonly.GET("/change-requests", crh.ListChangeRequests)
@@ -630,6 +633,12 @@ func New(cfg *config.Config, db *ent.Client, rawDB *sql.DB) (*Server, error) {
 			adminAPI.PATCH("/approval-policies/:id", crh.UpdateApprovalPolicy)
 			adminAPI.DELETE("/approval-policies/:id", crh.DeleteApprovalPolicy)
 		}
+
+		// Registered with change control on or off: a dry run needs readonly,
+		// and the handler requires dev itself before it writes.
+		bulk := handler.NewBulkImport(gql, crh, db, logger)
+		bulk.SetBasePath(cfg.BasePath)
+		apiReadonly.POST("/bulk-import", bulk.Import)
 	}
 
 	gqlGroup.Any("/graphql", gql.Handle)

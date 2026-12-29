@@ -434,7 +434,7 @@ function loadExportPreview(id, note) {
 
 function renderExportPreview(body, json, note) {
   const esc = (x) => String(x == null ? '' : x).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
-  const fmt = (v) => v == null ? '<span class="has-text-grey-light">∅</span>' : '<span class="is-family-monospace">' + esc(JSON.stringify(v)) + '</span>'
+  const fmt = (v) => v == null ? '<span class="has-text-grey">—</span>' : '<span class="is-family-monospace">' + esc(JSON.stringify(v)) + '</span>'
   const s = json.summary || {}
   const b = json.lastPublishedVersion || {}
   const changed = (s.added || 0) + (s.removed || 0) + (s.modified || 0)
@@ -1200,8 +1200,107 @@ document.addEventListener('htmx:afterSettle', (evt) => {
   if (target) {
     loadPendingChangeBanners(target)
     loadFieldMarks(target)
+    initBulkImportTable(target)
   }
 })
+
+// ─── Bulk import ─────────────────────────────────────────────────────────────
+
+// The plan arrives as an HTMX fragment; page it once it settles.
+function initBulkImportTable(target) {
+  const table = target.querySelector('#bulk-import-table')
+  if (!table) return
+  new DataTable(table, {
+    pageLength: 25,
+    layout: {
+      topStart: { pageLength: { menu: [25, 100, 500] } },
+      topEnd: { search: { placeholder: 'Search records' } },
+    },
+    autoWidth: true,
+    order: [[0, 'asc']],
+    language: {
+      info: '_START_ to _END_ of _TOTAL_ _ENTRIES-TOTAL_',
+      entries: { _: 'records', 1: 'record' },
+    },
+    initComplete: function () { dtWrapLengthSelect(this.api()) },
+  })
+}
+
+// Show the chosen file's name, and drop a preview that no longer matches the
+// form: it was planned for a different file or data center.
+document.addEventListener('change', (evt) => {
+  const form = evt.target.closest('#form-bulk-import')
+  if (!form) return
+  const result = document.getElementById('bulk-import-result')
+  if (result) result.innerHTML = ''
+  if (evt.target.matches('[data-bulk-import-namespace]')) {
+    toggleNewNamespace(form, evt.target)
+    return
+  }
+  if (!evt.target.matches('[data-bulk-import-file]')) return
+
+  const input = evt.target
+  const name = form.querySelector('[data-bulk-import-file-name]')
+  const file = input.files.length ? input.files[0] : null
+  // Refuse a file the server's request limit would reject, before uploading it.
+  const max = Number(input.dataset.maxBytes || 0)
+  if (file && max && file.size > max) {
+    showBulkImportError(`This file is ${formatBytes(file.size)}; the limit is ${input.dataset.maxSize}.`)
+    input.value = ''
+    if (name) name.textContent = 'No file chosen'
+    return
+  }
+  if (name) name.textContent = file ? file.name : 'No file chosen'
+})
+
+// A refusal that never reaches the import handler — the server's request size
+// limit (413), or a proxy's — arrives as an error status, which HTMX does not
+// swap. Show it instead of nothing.
+document.addEventListener('htmx:responseError', (evt) => {
+  const elt = evt.detail && evt.detail.elt
+  if (!elt || !(elt.closest('#form-bulk-import') || elt.closest('#bulk-import-result'))) return
+  const xhr = evt.detail.xhr
+  let msg = ''
+  try { msg = JSON.parse(xhr.responseText).error || '' } catch (_) { /* not JSON */ }
+  if (xhr.status === 413) msg = 'The file is larger than the server accepts.'
+  showBulkImportError(msg || `The server refused the request (HTTP ${xhr.status}).`)
+})
+
+// "New namespace…" swaps the select for a text box: whichever is in use carries
+// the form's `namespace`, so the request is the same either way.
+function toggleNewNamespace(form, select) {
+  const isNew = select.selectedOptions[0]?.hasAttribute('data-new-namespace')
+  const box = form.querySelector('[data-bulk-import-new-namespace]')
+  const input = box.querySelector('input')
+  box.hidden = !isNew
+  input.disabled = !isNew
+  input.required = isNew
+  select.required = !isNew
+  if (isNew) {
+    select.removeAttribute('name')
+    input.name = 'namespace'
+    input.focus()
+  } else {
+    input.removeAttribute('name')
+    select.name = 'namespace'
+  }
+}
+
+function showBulkImportError(message) {
+  const result = document.getElementById('bulk-import-result')
+  if (!result) return
+  const box = document.createElement('div')
+  box.className = 'notification is-danger is-light'
+  box.setAttribute('data-testid', 'bulk-import-error')
+  box.textContent = message
+  result.replaceChildren(box)
+}
+
+function formatBytes(n) {
+  if (n >= 1 << 20) return (n / (1 << 20)).toFixed(1) + ' MB'
+  if (n >= 1 << 10) return (n / (1 << 10)).toFixed(1) + ' KB'
+  return n + ' bytes'
+}
 
 // ─── Audit log page ───────────────────────────────────────────────────────────
 
@@ -2437,7 +2536,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function render(cr, diff) {
     const fmt = (v) => v == null
-      ? '<span class="is-family-monospace">∅</span>'
+      ? '<span class="has-text-grey">—</span>'
       : '<span class="is-family-monospace">' + esc(JSON.stringify(v)) + '</span>'
 
     el('cr-heading').innerHTML = esc(cr.title)
@@ -3554,7 +3653,7 @@ function esc(x) {
 // returns the identical flat `changes[]` shape as the export preview, because
 // both are produced by the same graphdiff core. Only the header differs.
 function renderCompare(out, json) {
-  const fmt = (v) => v == null ? '<span class="has-text-grey-light">∅</span>' : '<span class="is-family-monospace">' + esc(JSON.stringify(v)) + '</span>'
+  const fmt = (v) => v == null ? '<span class="has-text-grey">—</span>' : '<span class="is-family-monospace">' + esc(JSON.stringify(v)) + '</span>'
   const s = json.summary || {}
   const changed = (s.added || 0) + (s.removed || 0) + (s.modified || 0)
   // Header carries DATA only — counts, versions, dates — matching how GitHub

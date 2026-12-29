@@ -545,6 +545,82 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/bulk-import": {
+            "post": {
+                "description": "Plans every record as create, update, unchanged or refused. With ` + "`" + `dryRun=true` + "`" + ` nothing is written. Otherwise, when no record is refused, every create and update is written in ONE transaction — or, with ` + "`" + `propose=true` + "`" + `, opened as one change request. Existing records are matched by natural key and keep their stored orbId; a new record's orbId is built from its type's orbIdPattern. Nothing is ever deleted; a missing field is unchanged and ` + "`" + `null` + "`" + ` clears it. A namespace that does not exist yet is created with the records; a new namespace's name must be an RFC 1123 label (lowercase letters, digits and hyphens). A created record that leaves out its DataCenter link is linked to the namespace's data center, and a second data center in a namespace is refused. At most 5,000 records. A dry run needs readonly; confirming needs dev. Besides JSON, the body may be ` + "`" + `multipart/form-data` + "`" + ` (fields ` + "`" + `namespace` + "`" + ` and ` + "`" + `file` + "`" + `, a JSON or CSV file — what orbital's own UI sends) or ` + "`" + `text/csv` + "`" + ` with ` + "`" + `?namespace=` + "`" + `. In CSV, each row is a record, a ` + "`" + `type` + "`" + ` column (or ` + "`" + `?type=` + "`" + `) names its type, a dotted column such as ` + "`" + `rack.name` + "`" + ` is a link, and an empty cell is a missing field. With ` + "`" + `HX-Request: true` + "`" + ` the response is an HTML fragment, always 200.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "bulk-import"
+                ],
+                "summary": "Bulk import records into one namespace",
+                "parameters": [
+                    {
+                        "type": "boolean",
+                        "description": "Plan only; write nothing",
+                        "name": "dryRun",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Open a change request instead of writing",
+                        "name": "propose",
+                        "in": "query"
+                    },
+                    {
+                        "description": "Namespace and records",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.bulkImportRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handler.bulkImportResponse"
+                        }
+                    },
+                    "201": {
+                        "description": "propose=true: change request opened",
+                        "schema": {
+                            "$ref": "#/definitions/handler.bulkImportResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/handler.errorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "APPROVAL_REQUIRED: a policy covers the import",
+                        "schema": {
+                            "$ref": "#/definitions/handler.errorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "A record changed after it was read; nothing written",
+                        "schema": {
+                            "$ref": "#/definitions/handler.errorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "A record is refused; nothing written",
+                        "schema": {
+                            "$ref": "#/definitions/handler.bulkImportResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/change-requests": {
             "get": {
                 "description": "Filters AND across params; ` + "`" + `status` + "`" + `, ` + "`" + `namespace` + "`" + `, ` + "`" + `type` + "`" + ` and ` + "`" + `orbId` + "`" + ` are each repeatable and OR-ed within. Use ` + "`" + `status=active` + "`" + ` (open+approved) for \"in flight\" — ` + "`" + `open` + "`" + ` alone excludes approved.\n\n**Time filters:** ` + "`" + `\u003cfield\u003e_gte` + "`" + ` / ` + "`" + `\u003cfield\u003e_lte` + "`" + ` on ` + "`" + `createdAt` + "`" + `, ` + "`" + `updatedAt` + "`" + ` and ` + "`" + `executedAt` + "`" + `, RFC3339. ` + "`" + `_gt` + "`" + ` / ` + "`" + `_lt` + "`" + ` are also accepted for exclusive bounds. A malformed time, or an operator on a field this list does not filter, is a 400.",
@@ -2649,6 +2725,142 @@ const docTemplate = `{
                 },
                 "trigger": {
                     "type": "string"
+                }
+            }
+        },
+        "handler.bulkImportChange": {
+            "type": "object",
+            "properties": {
+                "after": {},
+                "before": {},
+                "field": {
+                    "type": "string",
+                    "example": "hostname"
+                }
+            }
+        },
+        "handler.bulkImportEntry": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "description": "Action is create, update, unchanged or refused.",
+                    "type": "string",
+                    "enum": [
+                        "create",
+                        "update",
+                        "unchanged",
+                        "refused"
+                    ],
+                    "example": "create"
+                },
+                "changes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handler.bulkImportChange"
+                    }
+                },
+                "index": {
+                    "description": "Index is the record's position in the request.",
+                    "type": "integer",
+                    "example": 0
+                },
+                "orbId": {
+                    "description": "OrbID is the built id for a create, the stored id for an update.",
+                    "type": "string",
+                    "example": "east:server-ABC1234"
+                },
+                "reason": {
+                    "description": "Reason says why a record is refused.",
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string",
+                    "example": "Server"
+                }
+            }
+        },
+        "handler.bulkImportPlan": {
+            "type": "object",
+            "properties": {
+                "approvalPolicy": {
+                    "description": "ApprovalPolicy names the policy that covers the import, when one does.\nConfirming then needs propose=true, or a role that may bypass it.",
+                    "type": "string",
+                    "example": "east"
+                },
+                "creates": {
+                    "type": "integer",
+                    "example": 2
+                },
+                "createsNamespace": {
+                    "description": "CreatesNamespace is true when the namespace does not exist yet: confirming\ncreates it with the records.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "namespace": {
+                    "type": "string",
+                    "example": "east"
+                },
+                "records": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handler.bulkImportEntry"
+                    }
+                },
+                "refused": {
+                    "type": "integer",
+                    "example": 0
+                },
+                "unchanged": {
+                    "type": "integer",
+                    "example": 0
+                },
+                "updates": {
+                    "type": "integer",
+                    "example": 1
+                }
+            }
+        },
+        "handler.bulkImportRequest": {
+            "type": "object",
+            "required": [
+                "namespace",
+                "records"
+            ],
+            "properties": {
+                "namespace": {
+                    "description": "Namespace every record belongs to.",
+                    "type": "string",
+                    "example": "east"
+                },
+                "records": {
+                    "description": "Records, each a ` + "`" + `type` + "`" + ` plus fields in orbital's schema. ` + "`" + `orbId` + "`" + ` is\noptional: orbital builds it from the type's orbIdPattern. A link names its\ntarget by ` + "`" + `{\"orbId\": …}` + "`" + ` or by ` + "`" + `{\"type\": …}` + "`" + ` plus the target's natural key.",
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {}
+                    }
+                }
+            }
+        },
+        "handler.bulkImportResponse": {
+            "type": "object",
+            "properties": {
+                "bypassedPolicy": {
+                    "description": "BypassedPolicy names the policy a privileged confirm bypassed.",
+                    "type": "string"
+                },
+                "changeRequest": {
+                    "description": "ChangeRequest is the change request opened with propose=true.",
+                    "type": "string",
+                    "example": "east-12"
+                },
+                "plan": {
+                    "$ref": "#/definitions/handler.bulkImportPlan"
+                },
+                "written": {
+                    "description": "Written is how many records were created or updated.",
+                    "type": "integer",
+                    "example": 3
                 }
             }
         },

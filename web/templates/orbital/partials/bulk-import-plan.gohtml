@@ -1,0 +1,81 @@
+{{if .Error}}
+<div class="notification is-danger is-light" data-testid="bulk-import-error">
+  <p>{{.Error.Message}}</p>
+  {{if .Error.Hint}}<p class="is-size-7 mt-1">{{.Error.Hint}}</p>{{end}}
+</div>
+{{end}}
+
+{{with .Plan}}
+<div class="mb-3 is-size-7" data-testid="bulk-import-summary">
+  <p class="mb-1">
+    {{if $.Written}}
+      <strong>Imported: {{.Creates}} created · {{.Updates}} updated</strong>
+    {{else}}
+      <strong>{{if $.ChangeRequest}}Proposed{{else}}Plan{{end}}: {{.Creates}} create · {{.Updates}} update · <span{{if .Refused}} class="has-text-danger"{{end}}>{{.Refused}} refused</span></strong>
+    {{end}}
+    <span class="has-text-grey">({{.Unchanged}} unchanged)</span>
+  </p>
+  {{if .CreatesNamespace}}
+    <p class="has-text-grey">
+      {{if $.Written}}Created namespace {{.Namespace}}.{{else if $.ChangeRequest}}Creates namespace {{.Namespace}} when the change request merges.{{else}}Also creates namespace {{.Namespace}}.{{end}}
+    </p>
+  {{end}}
+  {{if $.Preview}}
+    {{if .Refused}}
+      <p class="has-text-danger">Fix the refused records and preview again.</p>
+    {{else if not $.ToWrite}}
+      <p class="has-text-grey">Nothing to import: every record is already as the file says.</p>
+    {{else if .ApprovalPolicy}}
+      <p class="has-text-grey">The {{.ApprovalPolicy}} approval policy covers this import, so it is proposed as a change request.</p>
+    {{end}}
+  {{end}}
+</div>
+
+<table id="bulk-import-table" class="table is-fullwidth is-narrow is-hoverable is-size-7" data-testid="bulk-import-table">
+  <thead>
+    <tr><th>Row</th><th>Action</th><th>Type</th><th>orbId</th><th>Changes</th></tr>
+  </thead>
+  <tbody>
+    {{range $.Rows}}
+    <tr>
+      <td>{{.Row}}</td>
+      <td class="{{.Class}}">{{.Action}}</td>
+      <td>{{.Type}}</td>
+      <td>{{.OrbID}}</td>
+      <td>{{if .Reason}}<span class="has-text-danger">{{.Reason}}</span>{{else}}{{range .Changes}}<div>{{.}}</div>{{end}}{{end}}</td>
+    </tr>
+    {{end}}
+  </tbody>
+</table>
+
+{{if $.Written}}
+<p class="mt-4 is-size-7 has-text-success" data-testid="bulk-import-written">
+  ✓ Imported {{$.Written}} record{{if ne $.Written 1}}s{{end}} into {{$.Namespace}} ·
+  <a href="{{$.BasePath}}/audit-log?namespace={{$.Namespace}}">View in audit log</a>
+</p>
+{{else if $.ChangeRequest}}
+<p class="mt-4 is-size-7 has-text-success" data-testid="bulk-import-change-request">
+  ✓ Opened change request <a href="{{$.BasePath}}/change-requests/{{$.ChangeRequest}}">{{$.ChangeRequest}}</a>.
+</p>
+{{else if $.ConfirmError}}
+<div class="mt-4 is-size-7" data-testid="bulk-import-error">
+  <p class="has-text-danger">{{$.ConfirmError.Message}}</p>
+  {{if $.ConfirmError.Hint}}<p class="has-text-grey">{{$.ConfirmError.Hint}}</p>{{end}}
+</div>
+{{else if and $.Preview (not .Refused) $.ToWrite}}
+<div class="mt-4" data-testid="bulk-import-actions">
+  {{if $.CanMutate}}
+    <button class="button is-primary" data-testid="bulk-import-confirm"
+            hx-post="{{$.BasePath}}/api/v1/bulk-import{{if .ApprovalPolicy}}?propose=true{{end}}"
+            hx-include="#form-bulk-import" hx-encoding="multipart/form-data"
+            hx-target="#bulk-import-result" hx-swap="innerHTML" hx-disabled-elt="this">
+      {{if .ApprovalPolicy}}Propose{{else}}Import{{end}} {{$.ToWrite}} record{{if ne $.ToWrite 1}}s{{end}}
+    </button>
+  {{else}}
+    <span class="tooltip" data-text="Importing needs the dev role">
+      <button class="button is-primary" disabled>Import {{$.ToWrite}} record{{if ne $.ToWrite 1}}s{{end}}</button>
+    </span>
+  {{end}}
+</div>
+{{end}}
+{{end}}

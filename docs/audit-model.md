@@ -139,9 +139,11 @@ AU-2(d) requires a written rationale for why the selected events support after-t
 investigation. This section is that rationale.
 
 **Orbital has one write chokepoint and one resource model.** Every change to design intent passes
-through a single function before reaching the graph, and every configuration item is addressed by a
-globally unique `orbId`. Auditing at that chokepoint is therefore complete for intent changes by
-construction — there is no second write path to miss, and no type of object that escapes the model.
+through one gate-and-audit layer before reaching the graph, and every configuration item is addressed
+by a globally unique `orbId`. Single-record writes and batched writes (bulk import, change-request
+merge) are two ways of writing to the graph behind the same approval gate and the same audit write,
+which records one event per record. Auditing at that layer is therefore complete for intent changes by
+construction — there is no write path around it to miss, and no type of object that escapes the model.
 
 **The selected events cover the three questions an investigation asks of a configuration system:**
 

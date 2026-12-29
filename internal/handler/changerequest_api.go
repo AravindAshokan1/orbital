@@ -1678,6 +1678,10 @@ func crError(c echo.Context, err error) error {
 			Problems:   out,
 		})
 	}
+	var pe *preflightError
+	if errors.As(err, &pe) {
+		return writeError(c, pe.Status, pe.Code, err.Error(), pe.Hint)
+	}
 	switch {
 	case errors.Is(err, errCRNotFound):
 		return writeError(c, http.StatusNotFound, CodeNotFound, "change request not found", "")

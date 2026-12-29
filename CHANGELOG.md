@@ -34,6 +34,20 @@ what changed. GitHub Release bodies are generated from this file, never the othe
 
 ### Added
 
+- **Bulk import: `POST /api/v1/bulk-import`.** Bring up to 5,000 records in one
+  namespace from whatever system models them today, as JSON in orbital's own
+  types. `?dryRun=true` plans each record as create, update, unchanged or
+  refused; confirming writes every create and update in one transaction, or
+  with `?propose=true` opens a change request. Existing records are matched by
+  natural key and keep their stored orbId; a new record's orbId is built from
+  its type's `orbIdPattern`. Nothing is deleted. An approval policy covering
+  the import refuses a direct write. **Operations → Bulk Import** does the same
+  from a JSON or CSV file: preview, then import or propose. The API also takes
+  a CSV body or a multipart upload. An import can seed a new data center: a
+  namespace that does not exist is created with the records, and a record that
+  leaves out its data center is linked to the namespace's. A second data center
+  in a namespace is refused. Design: `docs/reference/BULK-IMPORT.md`.
+
 - **`grafanaURL` on every cluster (schema v27):** the base URL of the Grafana
   that monitors it, so Fleet Commander can embed each cluster's own Grafana.
 
@@ -105,6 +119,11 @@ what changed. GitHub Release bodies are generated from this file, never the othe
   built from it (DataCenter, Rack, clusters, nodes, NICs, ports, storage).
 
 ### Changed
+
+- **Merging a change request is one transaction.** A request without deletes
+  now writes all of its items or none of them, and a 5,000-item merge takes
+  about a second instead of eighteen. A request containing a delete still
+  merges one item at a time.
 
 - **Schema v26 renames `KubernetesCluster.cfTunnelId` to `cloudflareTunnelId` — breaking.**
   The name is spelled out like the schema's other fields. After applying v26, copy existing

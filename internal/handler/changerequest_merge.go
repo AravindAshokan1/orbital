@@ -28,13 +28,11 @@ type mergeTarget struct {
 
 // Merge applies an approved change request to the graph.
 //
-// Items are applied ONE AT A TIME, and that is a property of DGraph rather than
-// a choice: two root fields in one mutation are not atomic (the first commits
-// when the second fails), and a nested object under an edge links rather than
-// deep-writes, so a multi-entity changeset cannot be expressed as one atomic
-// mutation. Both were measured directly.
+// A request without deletes is written in ONE transaction by writeBatch: all of
+// it or none of it. A request with a delete is still applied one item at a
+// time, because a delete needs the cascade, which writeBatch does not do.
 //
-// The consequence — a merge can partly apply — is handled by making a partial
+// The item-by-item path can partly apply. That is handled by making a partial
 // merge SELF-CORRECTING rather than a new state to reason about:
 //
 //   - the request stays open; there is no `merge_failed`
@@ -150,6 +148,24 @@ func (h *ChangeRequest) Merge(ctx context.Context, id int64, actor string, role 
 	results := make([]approval.ItemResult, 0, len(items))
 	var failure error
 
+	// Every item this merge applies is authorized by the SAME change request,
+	// including items applied on a later retry after a partial merge — the
+	// request authorized all of them, whenever they land.
+	origin := auditAuthorized("changeRequest", fmt.Sprintf("%s-%d", cr.Namespace, cr.Number), requestID)
+	if batch, ok := h.mergeBatch(items, targets); ok {
+		_, failure = h.gql.writeBatch(ctx, batchRequest{
+			Items: batch, Actor: actor, Caller: caller, Gate: gateExempt, Origin: origin, OpName: "MergeChangeRequest",
+			Namespace: cr.Namespace,
+		})
+		for _, item := range items {
+			results = append(results, approval.ItemResult{OrbID: item.OrbID, Applied: failure == nil, Error: errText(failure)})
+			if failure == nil {
+				applied[item.OrbID] = true
+			}
+		}
+		items = nil
+	}
+
 	for _, item := range items {
 		// Fail fast rather than skipping ahead: items may depend on order (a
 		// later item can reference an entity an earlier one creates), so
@@ -158,10 +174,6 @@ func (h *ChangeRequest) Merge(ctx context.Context, id int64, actor string, role 
 		if failure != nil {
 			break
 		}
-		// Every item this merge applies is authorized by the SAME change request,
-		// including items applied on a later retry after a partial merge — the
-		// request authorized all of them, whenever they land.
-		origin := auditAuthorized("changeRequest", fmt.Sprintf("%s-%d", cr.Namespace, cr.Number), requestID)
 		err := h.applyItem(ctx, actor, caller, cr.ID, item, targets[item.OrbID], origin)
 		results = append(results, approval.ItemResult{
 			OrbID:   item.OrbID,
@@ -193,7 +205,70 @@ func (h *ChangeRequest) Merge(ctx context.Context, id int64, actor string, role 
 	}
 
 	h.rebaseOrStale(ctx, cr, st, before, applied)
-	return nil, fmt.Errorf("merge applied %d of %d items: %w", len(applied), len(items), failure)
+	return nil, fmt.Errorf("merge applied %d of %d items: %w", len(applied), len(results), failure)
+}
+
+// mergeBatch turns a request's items into one writeBatch, or reports false when
+// the request carries a delete, which needs the cascade.
+func (h *ChangeRequest) mergeBatch(items []approval.ChangeItem, targets map[string]mergeTarget) ([]batchItem, bool) {
+	if h.gql == nil || h.gql.sharedFields == nil || len(items) == 0 {
+		return nil, false
+	}
+	out := make([]batchItem, 0, len(items))
+	for _, item := range items {
+		if item.Op == approval.OpDelete {
+			return nil, false
+		}
+		t := targets[item.OrbID]
+		b := batchItem{Type: item.Type, OrbID: item.OrbID, Scalars: map[string]any{}, Links: map[string][]string{}}
+		if !t.Exists && item.Op == approval.OpUpsert {
+			b.Create = true
+		} else {
+			b.Version = t.Version
+			b.Clear = item.Clear
+			b.Before = map[string]any{}
+			for k := range item.Set {
+				b.Before[k] = t.Current[k]
+			}
+			for _, k := range item.Clear {
+				b.Before[k] = t.Current[k]
+			}
+		}
+		for k, v := range item.Set {
+			switch vv := v.(type) {
+			case map[string]any:
+				if id, ok := vv["orbId"].(string); ok {
+					b.Links[k] = []string{id}
+					continue
+				}
+			case []any:
+				if ids, ok := linkIDs(vv); ok {
+					b.Links[k] = ids
+					continue
+				}
+			}
+			b.Scalars[k] = v
+		}
+		out = append(out, b)
+	}
+	return out, true
+}
+
+// linkIDs reads a list of `{orbId}` link objects; false for a scalar list.
+func linkIDs(list []any) ([]string, bool) {
+	ids := make([]string, 0, len(list))
+	for _, e := range list {
+		m, ok := e.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		id, ok := m["orbId"].(string)
+		if !ok {
+			return nil, false
+		}
+		ids = append(ids, id)
+	}
+	return ids, len(ids) > 0
 }
 
 // rebaseOrStale decides whether the approvals on a partly-merged request
