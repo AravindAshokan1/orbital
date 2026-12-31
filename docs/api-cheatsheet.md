@@ -180,6 +180,8 @@ mutation AddEksaKubernetesCluster($input: [AddEksaKubernetesClusterInput!]!) {
   "provider": "eksa",
   "kubernetesVersion": "v1.30.4",
   "environment": "dev",
+  "platformId": "4",
+  "platformType": "aep",
   "cloudflareTunnelId": "3465442a-711f-4b0e-9d6c-1f2e8a7c5b90",
   "grafanaURL": "https://grafana.demo-m.dev.armadaapps.io",
   "dataCenter": { "orbId": "colo:colo-galleon" },

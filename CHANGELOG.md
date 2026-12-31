@@ -34,6 +34,15 @@ what changed. GitHub Release bodies are generated from this file, never the othe
 
 ### Added
 
+- **`platformType` on every cluster (schema v28):** the type of the platform the
+  cluster belongs to -- `aep`, `azure_local` or `bridge` -- as an enum, set
+  alongside the existing `platformId`. Clusters already named their platform by
+  id, but nothing said what the platform was for, leaving a client to infer it
+  from the concrete cluster type: `EksaKubernetesCluster` means EKS Anywhere,
+  which is how the cluster is built, not what it is used for. Fleet Commander
+  reads platform type from galleon-svc today, the last thing keeping it on
+  NetBox.
+
 - **Bulk import: `POST /api/v1/bulk-import`.** Bring up to 5,000 records in one
   namespace from whatever system models them today, as JSON in orbital's own
   types. `?dryRun=true` plans each record as create, update, unchanged or

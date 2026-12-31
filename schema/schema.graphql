@@ -797,6 +797,15 @@ type NetworkDevice implements ConfigItem {
 }
 
 """
+What a platform runs.
+"""
+enum PlatformType {
+  aep
+  azure_local
+  bridge
+}
+
+"""
 A Kubernetes cluster running in a data center.
 """
 interface KubernetesCluster {
@@ -839,6 +848,11 @@ interface KubernetesCluster {
   The ID of the platform the cluster belongs to. Several clusters can share one.
   """
   platformId: String @search(by: [hash])
+
+  """
+  The type of the platform the cluster belongs to.
+  """
+  platformType: PlatformType @search(by: [hash])
 
   """
   The ID of the Cloudflare tunnel the cluster's cloudflared runs.
